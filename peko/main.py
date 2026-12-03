@@ -118,6 +118,11 @@ def main():
         sys.exit(1)
 
     app = QApplication(sys.argv)
+    # 保留 QtWebEngine 需要的 GL 上下文共享：虽然工作台（唯一用到 WebEngine 的
+    # 地方）已移除、代码里不再 import，但打包链仍带 PyQtWebEngine 依赖；mac 上
+    # 缺这项时 Qt 平台插件可能初始化失败，窗口起不来、windowed 模式下还无报错，
+    # 表现就是「双击没反应」。多设这一个 attribute 无副作用，先留着。
+    app.setAttribute(Qt.AA_ShareOpenGLContexts)
     app.setQuitOnLastWindowClosed(False)
     default_id = get_default_pet_id()
     pet_package = get_pet(default_id)
