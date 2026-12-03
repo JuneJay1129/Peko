@@ -1,5 +1,5 @@
 """
-上下文工程：把「人设、宠物状态、用户长期记忆、今日工作台进展、最近对话」
+上下文工程：把「人设、宠物状态、用户长期记忆、最近对话」
 按预算组装成一次请求的 `messages`。
 
 三条原则：
@@ -50,7 +50,6 @@ def build_system_prompt(
     base_prompt: str,
     *,
     mood_context: str = "",
-    workspace_digest: str = "",
     memory_text: str = "",
     now: Optional[datetime] = None,
     reply_rules: str = DEFAULT_REPLY_RULES,
@@ -66,9 +65,6 @@ def build_system_prompt(
     mood = (mood_context or "").strip()
     if mood:
         state_lines.append(mood)
-    digest = (workspace_digest or "").strip()
-    if digest:
-        state_lines.append("用户今天的工作台状态：%s。" % digest)
     if state_lines:
         blocks.append("## 当前状态\n" + "\n".join("- " + line for line in state_lines))
 
@@ -151,49 +147,3 @@ def build_messages(
     if user_text:
         messages.append({"role": "user", "content": user_text})
     return messages
-
-
-def digest_workspace(store: Any = None, today: Optional[str] = None) -> str:
-    """把今日工作台进展压成一句话，让宠物「知道你在忙什么」。
-
-    读盘失败、模块缺失都返回空串——上下文增强永远不能拖垮一次对话。
-    """
-    try:
-        if store is None:
-            from .plans_store import PlansStore
-
-            store = PlansStore()
-        day = today
-        if day is None:
-            from .plans_store import today_str
-
-            day = today_str()
-        parts: List[str] = []
-
-        todos = [t for t in (store.todos() or []) if t.get("status") == "pending"]
-        if todos:
-            names = "、".join(str(t.get("title") or "") for t in todos[:3] if t.get("title"))
-            more = "等 %d 项" % len(todos) if len(todos) > 3 else ""
-            parts.append("待办还剩 %d 项（%s%s）" % (len(todos), names, more))
-
-        minutes = sum(int(f.get("minutes") or 0) for f in (store.focus_log() or []) if f.get("date") == day)
-        if minutes > 0:
-            parts.append("已专注 %d 分钟" % minutes)
-
-        ledger = [e for e in (store.ledger() or []) if e.get("date") == day]
-        if ledger:
-            expense = sum(float(e.get("amount") or 0) for e in ledger if e.get("kind") == "expense")
-            income = sum(float(e.get("amount") or 0) for e in ledger if e.get("kind") == "income")
-            money = "今天支出 %.0f 元" % expense
-            if income > 0:
-                money += "、收入 %.0f 元" % income
-            parts.append(money)
-
-        habits = store.habits() or []
-        if habits:
-            done = sum(1 for h in habits if (h.get("records") or {}).get(day))
-            parts.append("习惯打卡 %d/%d" % (done, len(habits)))
-
-        return "，".join(parts)
-    except Exception:
-        return ""

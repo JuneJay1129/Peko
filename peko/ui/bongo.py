@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import math
 import os
 import random
 import sys
@@ -511,6 +512,15 @@ class BongoRenderer:
             t.translate(cx, foot_y)
             t.scale(pose.scale, pose.scale)
             t.translate(-cx, -foot_y)
+        if pose.squash:
+            # Q 弹：非等比缩放，锚在身体底部。负 = 压扁（纵向缩小、横向微撑，
+            # 体积守恒的近似补偿），正 = 拉伸。按键注入的是负向冲量，弹回来
+            # 时会自然过冲成轻微正向 —— squash & stretch。
+            sy = 1.0 + pose.squash
+            sx = 1.0 - pose.squash * 0.28
+            t.translate(cx, foot_y)
+            t.scale(sx, sy)
+            t.translate(-cx, -foot_y)
         if pose.dy:
             t.translate(0.0, pose.dy)
         return t
@@ -543,9 +553,31 @@ class BongoRenderer:
         eye = self._pose.eye
 
         for x, y, w, h in self._eye_boxes():
-            # 睁眼直接用原素材：原图的眼珠自带高光，重画一遍只会显得
-            # 全黑（高光怎么摆都还原不了原味）。只有换表情才动它。
             if eye == EYE_OPEN:
+                # 睁眼：竖着的椭圆，黑色粗描边，内部上白下黑各占一半。
+                # 参考图就是「竖椭圆 + 黑粗框 + 上半眼白 / 下半黑瞳」，眼白占
+                # 上部约 1/2。
+                cx, cy = x + w / 2.0, y + h / 2.0
+                rx, ry = w * 0.40, h * 0.46
+                ecx, ecy = cx, cy
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(gray)
+                painter.drawRect(QRectF(x - 0.6, y - 0.6, w + 1.2, h + 1.2))
+                # 白底 + 黑色粗描边
+                painter.setPen(QPen(ink, max(1.5, h * 0.14), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                painter.setBrush(paper)
+                painter.drawEllipse(QPointF(ecx, ecy), rx, ry)
+                # 下半椭圆填黑：clip 到椭圆下半再铺一次黑，分界线就是椭圆中线。
+                eye_path = QPainterPath()
+                eye_path.addEllipse(QPointF(ecx, ecy), rx, ry)
+                lower = QPainterPath()
+                lower.addRect(QRectF(ecx - rx, ecy, rx * 2.0, ry + 1.0))
+                painter.save()
+                painter.setClipPath(lower.intersected(eye_path))
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(ink)
+                painter.drawEllipse(QPointF(ecx, ecy), rx, ry)
+                painter.restore()
                 continue
 
             painter.setPen(Qt.NoPen)
@@ -556,10 +588,11 @@ class BongoRenderer:
             line = max(2.0, h * 0.17)
 
             if eye == EYE_CLOSED:
-                # 闭眼：一道下弯的弧（笑眼），两端收在里面
-                path = QPainterPath(QPointF(x + 1.0, cy - h * 0.06))
+                # 闭眼（睡眠）：平静放松的轻弧，别画成「下弯笑眼」——睡着还
+                # 咧着嘴不像样。两端落在眼中心附近，中段只轻轻垂一点。
+                path = QPainterPath(QPointF(x + 1.0, cy + h * 0.02))
                 path.quadTo(
-                    QPointF(cx, cy + h * 0.36), QPointF(x + w - 1.0, cy - h * 0.06)
+                    QPointF(cx, cy + h * 0.10), QPointF(x + w - 1.0, cy + h * 0.02)
                 )
                 painter.setPen(QPen(ink, line, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                 painter.setBrush(Qt.NoBrush)
@@ -638,10 +671,6 @@ class BongoRenderer:
         cached = getattr(self, "_body_cache", None)
         if cached is not None and cached[0] == key:
             return cached[1]
-        # 睁眼就用原素材那张底图，连拷贝都省了 —— 眼珠是原图的，
-        # 重画只会失真（高光还原不了原味）。
-        if self._pose.eye == EYE_OPEN:
-            return base[1]
         out = base[1].copy()
         q = QPainter(out)
         q.setRenderHint(QPainter.Antialiasing, True)
@@ -1205,6 +1234,9 @@ class MouseTracker(QObject):
 
     moved = pyqtSignal(float, float)
     buttons = pyqtSignal(bool, bool)
+    # 这一帧周期的真实滑动速度（px/s）。捕猎看它——moved 是经衰减/平滑后的
+    # 「手偏多少」，不是原始甩速，不能拿来判快甩。
+    swoosh = pyqtSignal(float)
 
     # 33ms(30Hz) 在桌宠这个尺寸上已经能看到格子；25ms 是 40Hz，重绘开销
     # 还压得住（一帧就 body/table/pad/desk/head/paws 六个元素）。
@@ -1267,6 +1299,9 @@ class MouseTracker(QObject):
             self.buttons.emit(False, False)
 
     def _tick(self) -> None:
+        # 这一帧周期的原始滑动速度：_acc 是 25ms 内累计像素位移，
+        # 得在 DECAY / 清零之前算，否则快甩被衰减抹平。
+        speed = math.hypot(self._acc[0], self._acc[1]) / (self.FRAME_MS / 1000.0)
         for i in (0, 1):
             self._raw[i] = self._raw[i] * self.DECAY + self._acc[i] / self.PIXELS_PER_UNIT
             # 先夹住「目标」，再平滑过去：夹当前值的话猛甩一下就是硬贴到边上
@@ -1276,6 +1311,7 @@ class MouseTracker(QObject):
                 self._cur[i] = 0.0
                 self._raw[i] = 0.0
         self._acc = [0.0, 0.0]
+        self.swoosh.emit(speed)
         self.moved.emit(self._cur[0], self._cur[1])
 
 
@@ -1747,11 +1783,9 @@ class BongoKeyboardMode(QObject):
         # 换造型可能切换到「随机落键」（钢琴）或切回来，池子要跟着换，
         # 否则切回 60% 之后爪子还在乱弹不存在的琴键。
         self.controller.cap_pool = _cap_pool_for(mode)
+        # 鼠标采样全造型常驻（捕猎 / 视线用），换造型不再挂摘
         if self._follow_timer.isActive():
-            if getattr(self.overlay._renderer, "mouse_hand", ""):
-                self._start_mouse()
-            else:
-                self._stop_mouse()
+            self._start_mouse()
         self._follow()
 
     def _follow(self) -> None:
@@ -1760,13 +1794,16 @@ class BongoKeyboardMode(QObject):
     # ---- 鼠标 ----
 
     def _start_mouse(self) -> None:
-        """键鼠造型才挂鼠标监听；拿不到 pynput.mouse 就只画一只静止的鼠标。"""
-        if not getattr(self.overlay._renderer, "mouse_hand", ""):
-            return
+        """全造型都挂鼠标采样：捕猎要看全局滑动速度，不只键鼠造型。
+
+        拿不到 pynput.mouse 监听就静默降级（捕猎失效），不影响打字。
+        moved → 鼠标手只对键鼠造型生效（set_mouse_offset 内部直接跳过无手造型）。
+        """
         if self._mouse is None:
             self._mouse = MouseTracker(self)
             self._mouse.moved.connect(self._on_mouse_move)
             self._mouse.buttons.connect(self._on_mouse_btn)
+            self._mouse.swoosh.connect(self._on_mouse_swoosh)
             _start_mouse_listener(self._mouse)
         self._mouse.start()
 
@@ -1786,6 +1823,9 @@ class BongoKeyboardMode(QObject):
 
     def _on_mouse_move(self, dx: float, dy: float) -> None:
         self.overlay.motion.set_mouse_offset(dx, dy)
+
+    def _on_mouse_swoosh(self, speed: float) -> None:
+        self.overlay._anim.note_mouse_speed(speed)
 
     def _on_mouse_btn(self, left: bool, right: bool) -> None:
         self._mouse_btns = (bool(left), bool(right))

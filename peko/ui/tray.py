@@ -334,22 +334,6 @@ class TrayIcon:
         dialog.move(x, y)
         dialog.exec_()
 
-    def _show_plans_web_dialog(self):
-        """打开 Web 工作台（内嵌 QWebEngine，实时桥接 plans.json）。"""
-        if not self.registry:
-            return
-        from .plans_web_dialog import open_plans_web
-        pet = self.registry.current()
-        open_plans_web(pet, pet)
-
-    def _show_plans_web_browser_dialog(self):
-        """在系统浏览器中打开 Web 工作台（纯网页版，localStorage 模式）。"""
-        if not self.registry:
-            return
-        from .plans_web_dialog import open_plans_web_browser
-        pet = self.registry.current()
-        open_plans_web_browser(pet)
-
     def _on_weather(self):
         """托盘「天气」：气泡播报当前天气（缓存命中则秒回，否则后台取数）。"""
         if not self.registry:

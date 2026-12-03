@@ -1,6 +1,6 @@
 # Peko 架构说明
 
-桌面桌宠（PyQt5）+ 个人计划工作台的完整分层与模块职责。当前结构对应 2026-09 那轮重构（配置读写收敛、`DesktopPet` 拆 Mixin、事件总线与宠物注册中心）。
+桌面桌宠（PyQt5）的完整分层与模块职责。当前结构对应 2026-09 那轮重构（配置读写收敛、`DesktopPet` 拆 Mixin、事件总线与宠物注册中心）。
 
 ## 1. 总体分层
 
@@ -9,7 +9,7 @@
 界面层   peko/ui/                        窗口、托盘、对话框、特效；唯一依赖 PyQt5 的层
 拆分件   peko/ui/pet_parts/              DesktopPet 的六个 Mixin（阶段 B）
 基建层   peko/core/{config_store,bus,pet_registry,effect_state}.py + peko/ui/style_kit.py
-业务层   peko/core/                      心情、舒适对话、计划数据、天气、意图解析、宠物包管理
+业务层   peko/core/                      心情、舒适对话、天气、意图解析、宠物包管理
 模型层   peko/ai/                        OpenAI 兼容调用与配置加载
 资源     pets/<id>/resource/             每个宠物独立帧图，无公共资源目录
 数据     config/ 用户设置，data/ 运行状态
@@ -27,7 +27,7 @@ config_store.read_json("data/foo.json", default={})   # 读不到/损坏 → def
 config_store.write_json("data/foo.json", data)        # 自动建目录 + 临时文件原子替换，失败返回 False
 ```
 
-现状：只有 `effect_state.py` 迁入。`appearance` / `mood` / `plans_store` / `weather` /
+现状：只有 `effect_state.py` 迁入。`appearance` / `mood` / `weather` /
 `config_loader` 仍是各自手写 `open` + `json`，按需迁移，不强求一次性铺开——新写的持久化代码请直接用它。
 
 `rel_path` 一律用 `/` 分隔，首段决定语义：
@@ -35,7 +35,7 @@ config_store.write_json("data/foo.json", data)        # 自动建目录 + 临时
 | 首段 | 语义 | 判断标准 | 例子 |
 | --- | --- | --- | --- |
 | `config/` | 用户设置 | 改了影响行为、用户可能手工编辑 | `appearance.json`、`effects.json`、`api.json` |
-| `data/` | 运行状态 | 程序自管、删掉可再生成 | `mood_state.json`、`weather_cache.json`、`plans.json` |
+| `data/` | 运行状态 | 程序自管、删掉可再生成 | `mood_state.json`、`weather_cache.json` |
 
 历史遗留：`config/mood_state.json` 是迁移前的位置，`MoodStore` 首次加载时自动复制到 `data/`，旧文件保留不删。
 
@@ -128,12 +128,6 @@ Mixin 之间通过 `self` 共享状态，不反向 import `pet.py`，避免循�
 3. 创建托盘 `TrayIcon(app, registry, ...)`，系统托盘不可用时返回 `None` 并降级。
 4. 注册全局热键；分身模式下按 `cloneModeActions` 创建多个宠物实例。
 
-工作台两种形态：
-
-- 托盘「计划台」→ `plans_web_dialog.py` 内嵌 `QWebEngineView`。
-- 托盘「工作台」→ 系统浏览器打开 `plans_web.html`。
-- 两者由 `workbench_server.py` 的 `ThreadingHTTPServer`（`127.0.0.1:18340`）共享同一份 `data/*.json`，实现双向同步（内嵌 2s、网页 3s 轮询）。
-
 ## 5. 托盘菜单同源
 
 `peko/ui/tray.py` 用 `_MENU_SPEC` 描述菜单结构，`_build_menu_from_spec(owner, menu, dock)` 同时构建托盘菜单与 macOS Dock 菜单：
@@ -155,19 +149,16 @@ Mixin 之间通过 `self` 共享状态，不反向 import `pet.py`，避免循�
 | `config/appearance.json` | 主题 | 是 |
 | `config/effects.json` | 特效选择 | 否（运行状态） |
 | `config/weather.json` | 天气城市记忆 | 否 |
-| `data/plans.json` `todos.json` `habits.json` `ledger.json` `review.json` `focus.json` | 工作台六模块（`{version, items}`） | 否 |
-| `data/pet_bond.json` | 靠谱值 | 否 |
 | `data/mood_state.json` | 心情状态 | 否（运行状态） |
 | `data/weather_cache.json` | 天气缓存 | 否（运行状态） |
 | `data/chat_history/*.json` | 对话记录 | 否 |
 
 `data/` 整目录被 `.gitignore` 的 `data/*` 排除（仅 `data/README.md` 入库），本地数据不进版本库。
 
-改 `data/*.json` 请走 `plans_store` / `workbench_server`；新写的持久化代码用 `config_store`，不要手写 `open()`。
+新写的持久化代码用 `config_store`，不要手写 `open()`。
 
 ## 7. 既有约束与坑
 
-- `plans_store.py` 有且只能有一个 `class PlansStore:`，重复定义会遮蔽原类导致方法丢失，改完用 `py_compile` + grep 自查。
 - 所有持久化写必须原子（临时文件 + `os.replace`），`config_store.write_json` 已内置。
 - `peko/core` 不得 import PyQt5，否则单测无法在无 GUI 环境运行。
 - `peko/ui/pet_parts/` 位于 `peko/ui/` 下一层，引用 `peko.core` / `peko.ai` 必须用绝对导入（`from peko.core import ...`）。从 `pet.py` 搬过来的 `from ..core` 会解析成 `peko.ui.core` 而不存在——被 `try/except` 吞掉时只表现为主题跟随失效，没被吞的那处会让整个进程 abort（`unit_tests/test_relative_imports.py` 已固化该约束）。
@@ -179,5 +170,5 @@ Mixin 之间通过 `self` 共享状态，不反向 import `pet.py`，避免循�
 ## 8. 文档索引
 
 - 测试与跑法：[`docs/testing.md`](testing.md)
-- 历史架构（2026-08，工作台专项，已过时）：[`docs/archive/architecture-2026-08.md`](archive/architecture-2026-08.md)
+- 历史架构（2026-08，已过时）：[`docs/archive/architecture-2026-08.md`](archive/architecture-2026-08.md)
 - 项目总览与安装：[`README.md`](../README.md)

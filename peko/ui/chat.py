@@ -17,7 +17,7 @@ REPLY_BUBBLE_DURATION_MS = 10000
 STREAM_FLUSH_INTERVAL_MS = 80
 
 # 「忘掉之前聊的」类指令：本地清空对话记忆 + 长期记忆，不走 AI
-# 要求动词后面紧跟记忆类名词，避免「清空待办」这类工作台指令被误伤
+# 要求动词后面紧跟记忆类名词，避免「清空文件夹」这类无关指令被误伤
 _FORGET_PATTERN = re.compile(
     r"(?:忘(?:掉|了|记)|清空|清除|删除|重置)[^，。！？,.!?]{0,8}"
     r"(?:记忆|对话|聊天|上下文|聊天记录|聊的)"
@@ -90,7 +90,7 @@ class ChatHandler:
         if is_forget_request(text):
             self._forget_memory()
             return
-        # C5：先尝试把这句话识别为「工作台写入」意图；命中则本地落盘并直接回复，不走 AI。
+        # 本地意图（天气 / 城市纠错 / 安慰）：命中则本地处理，否则走 AI 闲聊。
         try:
             from ..core import nl_intent
             intent = nl_intent.parse(text)
@@ -98,7 +98,7 @@ class ChatHandler:
             intent = None
         if intent is not None:
             action = intent.get("action")
-            # 天气是只读查询 + 需联网，单独走异步播报，不进工作台写入流程
+            # 天气是只读查询 + 需联网，单独走异步播报
             if action == "ask_weather":
                 try:
                     from .weather_report import report_weather
@@ -114,7 +114,7 @@ class ChatHandler:
                 except Exception:
                     pass
                 return
-            # 纠正城市（IP 定位不准时）：本地写配置 + 打字机确认，不联网、不进工作台写入
+            # 纠正城市（IP 定位不准时）：本地写配置 + 打字机确认，不联网
             if action == "set_city":
                 try:
                     from ..core.weather import WeatherService
@@ -134,16 +134,6 @@ class ChatHandler:
                     except Exception:
                         pass
                 return
-            self._handle_workspace_intent(intent)
-            return
-        # 像命令但没写全（如「记一笔」缺金额）→ 给用法提示，不走 AI
-        try:
-            hint = nl_intent.suggest_usage(text)
-        except Exception:
-            hint = None
-        if hint:
-            self.pet.bubble_text_ready.emit(hint, REPLY_BUBBLE_DURATION_MS)
-            return
         threading.Thread(target=self._fetch_response, args=(text,), daemon=True).start()
 
     def _forget_memory(self) -> None:
@@ -160,7 +150,7 @@ class ChatHandler:
         )
 
     def _build_chat_messages(self, user_text: str, *, base_prompt: str, mood_context: str = ""):
-        """组装本次请求的上下文：人设 + 状态 + 长期记忆 + 工作台摘要 + 最近对话。
+        """组装本次请求的上下文：人设 + 状态 + 长期记忆 + 最近对话。
 
         任何一环失败都退化为「无记忆的单轮对话」，不能让增强功能拖垮聊天。
         """
@@ -174,7 +164,6 @@ class ChatHandler:
         system_prompt = context_builder.build_system_prompt(
             base_prompt,
             mood_context=mood_context,
-            workspace_digest=context_builder.digest_workspace(),
             memory_text=user_memory.format_for_prompt(),
         )
         return context_builder.build_messages(user_text, system_prompt, history)
@@ -203,24 +192,6 @@ class ChatHandler:
         """安慰打气（对话式）：用桌宠气泡多轮引导倾诉；无 AI 也能用。"""
         self.pet.start_comfort_dialog(initial_hint=text)
 
-    def _handle_workspace_intent(self, intent) -> None:
-        """C5：执行自然语言 → 工作台写入；专注类额外用 QTimer 做结束提醒（记录已由 apply 落盘）。"""
-        from ..core import nl_intent
-        msg = nl_intent.apply(intent)
-        if msg:
-            self.pet.bubble_text_ready.emit(msg, REPLY_BUBBLE_DURATION_MS)
-        if intent.get("action") == "start_focus":
-            self._schedule_focus_reminder(int(intent.get("minutes") or 25))
-
-    def _schedule_focus_reminder(self, minutes: int) -> None:
-        try:
-            from PyQt5.QtCore import QTimer
-            ms = max(1, minutes) * 60 * 1000
-            QTimer.singleShot(ms, lambda: self.pet.bubble_text_ready.emit(
-                f"专注 {minutes} 分钟到啦，去「专注」模块打个卡吧～", REPLY_BUBBLE_DURATION_MS))
-        except Exception:
-            pass
-
     def _fetch_response(self, user_input: str) -> None:
         """子线程中调用 AI，结果通过气泡打字机展示；成功才把这一轮写进记忆。"""
         try:
@@ -234,8 +205,7 @@ class ChatHandler:
                 mood_context = self.pet.get_chat_context()
             if not validate_ai_config():
                 self.pet.bubble_text_ready.emit(
-                    "AI 闲聊还没开放哦～可以点输入框上方的「记支出 / 记收入 / 待办 / 专注」快捷按钮，"
-                    "或直接说「记一笔 支出 午饭 38」这样的指令，我马上帮你记录。",
+                    "AI 闲聊还没开放哦，过阵子再来找我玩～",
                     REPLY_BUBBLE_DURATION_MS,
                 )
                 return

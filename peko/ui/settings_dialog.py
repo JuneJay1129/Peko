@@ -1,10 +1,9 @@
 """
 Peko 设置页：导航式设置窗口。
 
-左侧分类导航（模式 / AI / 天气 / 动作参数 / 计划台 / 宠物），右侧对应面板。
+左侧分类导航（模式 / AI / 天气 / 动作参数 / 宠物），右侧对应面板。
 - AI：内嵌 AiSettingsPanel（URL / Key / 模型 + 测试连接 + 保存），不再弹窗。
 - 动作参数：内嵌 ActionParamsPanel，右侧直接调各动作参数。
-- 计划台：内嵌 PlansWebPanel（懒加载），并提供「在浏览器打开工作台」。
 - 托盘菜单只保留高频项 + 设置入口；模式 / 摧毁文件 / 安慰我 留在托盘。
 
 后期新增设置项：加一个分类 + 一个面板即可，不影响托盘。
@@ -102,8 +101,7 @@ def _current_style() -> str:
     from .style_kit import palette
     return _build_style(palette())
 
-NAV_ITEMS = ("AI", "天气", "动作参数", "计划台", "宠物", "外观")
-PLANS_INDEX = NAV_ITEMS.index("计划台")
+NAV_ITEMS = ("AI", "天气", "动作参数", "宠物", "外观")
 
 
 class SettingsDialog(QDialog):
@@ -116,7 +114,6 @@ class SettingsDialog(QDialog):
         self.resize(920, 620)
         self.setMinimumSize(840, 560)
         self.setStyleSheet(_current_style())
-        self._plans_ready = False
         self._build_pages()
         self.setup_ui()
 
@@ -147,7 +144,6 @@ class SettingsDialog(QDialog):
             "ai": self._build_ai_page(),
             "weather": self._build_weather_page(),
             "params": self._build_params_page(),
-            "plans": self._build_plans_page(),
             "pet": self._build_pet_page(),
             "appearance": self._build_appearance_page(),
         }
@@ -184,8 +180,6 @@ class SettingsDialog(QDialog):
     def _on_nav_changed(self, row: int):
         if 0 <= row < self.stack.count():
             self.stack.setCurrentIndex(row)
-            if row == PLANS_INDEX:
-                self._ensure_plans()
 
     def _refresh_all(self):
         self._refresh_weather()
@@ -268,80 +262,6 @@ class SettingsDialog(QDialog):
         self.params_panel = ActionParamsPanel(parent=page, pet=self._pet())
         layout.addWidget(self.params_panel, 1)
         return page
-
-    # ---------- 面板：计划台 ----------
-    def _build_plans_page(self):
-        page, layout = self._page()
-        layout.addWidget(self._label("计划台", "page_title"))
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(10)
-        btn_browser = QPushButton("在浏览器打开工作台")
-        btn_browser.clicked.connect(self._open_plans_browser)
-        toolbar.addWidget(btn_browser)
-        toolbar.addStretch(1)
-        layout.addLayout(toolbar)
-        layout.addWidget(self._label(
-            "内嵌工作台：记账、待办、专注、习惯，与桌面数据实时同步。", "hint"))
-
-        self._plans_container = QWidget(self)
-        self._plans_container_layout = QVBoxLayout(self._plans_container)
-        self._plans_container_layout.setContentsMargins(0, 0, 0, 0)
-        loading = QLabel("点击左侧「计划台」后在此加载…")
-        loading.setObjectName("hint")
-        self._plans_container_layout.addWidget(loading)
-        layout.addWidget(self._plans_container, 1)
-        self._plans_ready = False
-        return page
-
-    def _ensure_plans(self):
-        """懒加载：首次切到计划台分类时才创建 WebEngine 面板，避免打开设置页就加载网页。"""
-        if self._plans_ready:
-            return
-        self._plans_ready = True
-        try:
-            from .plans_web_dialog import PlansWebPanel
-            panel = PlansWebPanel(pet=self._pet(), parent=self._plans_container)
-            self._replace_container(panel)
-        except ImportError as e:
-            print(f"[Peko] 计划台：PyQtWebEngine 导入失败（{e}）")
-            self._replace_container(self._build_plans_error(
-                "未安装 PyQtWebEngine，无法内嵌工作台。\n可改用「在浏览器打开工作台」，或运行 pip install PyQtWebEngine 后重试。"))
-        except Exception as e:
-            print(f"[Peko] 计划台加载失败：{type(e).__name__}: {e}")
-            self._replace_container(self._build_plans_error(
-                f"工作台加载失败：{type(e).__name__}: {e}\n可先用「在浏览器打开工作台」。"))
-
-    def _build_plans_error(self, message: str) -> QWidget:
-        box = QWidget(self._plans_container)
-        layout = QVBoxLayout(box)
-        layout.setContentsMargins(0, 8, 0, 8)
-        layout.setSpacing(12)
-        label = QLabel(message, box)
-        label.setObjectName("hint")
-        label.setWordWrap(True)
-        layout.addWidget(label)
-        row = QHBoxLayout()
-        btn = QPushButton("在浏览器打开工作台", box)
-        btn.clicked.connect(self._open_plans_browser)
-        row.addWidget(btn)
-        row.addStretch(1)
-        layout.addLayout(row)
-        layout.addStretch(1)
-        return box
-
-    def _replace_container(self, widget: QWidget):
-        while self._plans_container_layout.count():
-            item = self._plans_container_layout.takeAt(0)
-            w = item.widget()
-            if w:
-                w.deleteLater()
-        self._plans_container_layout.addWidget(widget)
-
-    def _open_plans_browser(self):
-        try:
-            self.tray._show_plans_web_browser_dialog()
-        except Exception:
-            pass
 
     # ---------- 面板：宠物 ----------
     def _build_pet_page(self):

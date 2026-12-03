@@ -26,6 +26,13 @@ from typing import List, Optional, Tuple
 
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 
+from peko.ui.cat_physics import (
+    HUNT,
+    Spring1D,
+    SQUASH,
+    hunt_dynamics,
+)
+
 # 眼睛状态
 EYE_OPEN = "open"
 EYE_BLINK = "blink"
@@ -46,6 +53,7 @@ class Pose:
     rot: float = 0.0       # 绕颈部旋转，正数 = 画面顺时针
     dy: float = 0.0        # 整只上下位移
     scale: float = 1.0     # 整只缩放，支点压在身体底部
+    squash: float = 0.0    # 身体 Q 弹：负 = 压扁，正 = 拉伸（冲量回弹）
     eye: str = EYE_OPEN
     bubble: str = BUBBLE_NONE
     bub: float = 0.0       # 气泡弹出比例，0 不画、1 正常大小
@@ -79,6 +87,13 @@ IDLE_KEYS: List[Tuple[float, Pose]] = [
     (5.75, Pose()),                                           # 回正，收尾
 ]
 IDLE_CYCLE = 6.30
+
+# 待机时的「身体左右轻摆」：间歇式——静止几秒，轻轻晃一两下再停，而不是
+# 一直连轴摆。活跃段用 sin² 窗平滑升起 / 收起，两端都落在 0，不会突兀跳角度。
+SWAY_AMP = 2.8      # 度（最大摆幅）
+SWAY_BURST = 2.0    # 每次活跃摆动的时长（秒）
+SWAY_GAP = 3.2      # 两次摆动之间的静止时长（秒）
+SWAY_WAVES = 1.5    # 每次活跃段内摆几个往返
 
 
 # 惊醒关键帧，全长 1.55s，四拍结构：
@@ -153,6 +168,13 @@ class PetAnim(QObject):
         self._pose: Pose = NEUTRAL
         self._next_blink = self._last_key + self.BLINK_GAP[1]
         self._blink_until = 0.0
+        # —— 捕猎物理通道：目标由全局鼠标速度改写，当前值由 _tick 每帧推进 ——
+        self._hunt = Spring1D(stiffness=HUNT.stiffness, damping=HUNT.damping)
+        self._mouse_speed = 0.0       # 最近一帧采样到的滑动速度（px/s）
+        self._dizzy_t = 0.0           # 捕猎强度过阈值的累计秒数
+        # —— 身体 Q 弹：目标恒为 0（中性），靠 note_key 注入速度冲量再回弹 ——
+        self._squash = Spring1D(stiffness=SQUASH.stiffness, damping=SQUASH.damping)
+        self._last_tick: Optional[float] = None
         self._timer = QTimer(self)
         self._timer.setInterval(self.FRAME_MS)
         self._timer.timeout.connect(self._tick)
@@ -186,12 +208,59 @@ class PetAnim(QObject):
             self._mode_t0 = now
         self._tick()
 
+    def note_mouse_speed(self, speed: float) -> None:
+        """MouseTracker 每帧喂一次全局滑动速度（px/s），只存值，推进交给 _tick。
+
+        明显滑动也算「活动」：重置待机计时，温和打断入睡 / 睡眠——
+        下一次 _tick 的 _sample 看到 idle_for 归零，自己从 sleepy 回到 idle，
+        不像按键那样瞪眼惊醒。
+        """
+        self._mouse_speed = speed
+        if speed > 200.0:
+            self._last_key = time.monotonic()
+
     # ---- 推进 ----
     def _tick(self) -> None:
-        pose = self._sample(time.monotonic())
+        now = time.monotonic()
+        dt = 0.04 if self._last_tick is None else max(0.0, min(now - self._last_tick, 0.15))
+        self._last_tick = now
+
+        base = self._sample(now)
+        # 捕猎（压低身体）是「活」的：叠在状态机关键帧底座上
+        self._dizzy_t = hunt_dynamics(self._hunt, self._dizzy_t, self._mouse_speed, dt)
+        # Q 弹也是「活」通道，逐帧推进
+        self._squash.step(dt)
+        pose = self._mix(base)
         if pose != self._pose:
             self._pose = pose
             self.changed.emit()
+
+    def _mix(self, base: Pose) -> Pose:
+        """把「活」通道叠在状态机关键帧底座上，得到最终这一帧的 Pose。
+
+        base 来自 _sample（呼吸 / 眨眼 / 睡眠的关键帧），捕猎压低身体 /
+        Q 弹是「活」的：捕猎靠鼠标速度，Q 弹靠按键冲量。
+        """
+        hunt = self._hunt.value
+        squash = self._squash.value
+        # 弹簧收敛后的浮点尾差归零，否则和 base 差 1e-5 会让这帧永远「不等」。
+        squash = 0.0 if abs(squash) < 1e-4 else squash
+        if (
+            hunt < 0.01
+            and self._dizzy_t <= 0.0
+            and squash == 0.0
+        ):
+            return base
+
+        # 捕猎压低身体：scale 收紧（支点压在脚底，缩了就矮）、dy 略下沉。
+        # 幅度比首版放大（0.05→0.09、2.0→3.5），肉眼可感。
+        scale = base.scale * (1.0 - 0.09 * hunt)
+        dy = base.dy + 3.5 * hunt
+        return Pose(
+            rot=base.rot, dy=dy, scale=scale,
+            squash=squash,
+            eye=base.eye, bubble=base.bubble, bub=base.bub,
+        )
 
     def _sample(self, now: float) -> Pose:
         idle_for = now - self._last_key
@@ -212,7 +281,19 @@ class PetAnim(QObject):
             if idle_for >= self.SLEEP_AFTER:
                 return self._enter("sleepy", now)
             t = (now - self._idle_t0) % IDLE_CYCLE
-            return sample_keys(IDLE_KEYS, t)
+            p = sample_keys(IDLE_KEYS, t)
+            # 身体轻摆：间歇式。相位从进入 idle 起算，静止段完全不摆，
+            # 活跃段用 sin² 窗平滑升起 / 收起（两端归 0，不突兀跳角度）。
+            sw_t = now - self._idle_t0
+            burst_phase = sw_t % (SWAY_BURST + SWAY_GAP)
+            if burst_phase < SWAY_BURST:
+                frac = burst_phase / SWAY_BURST
+                window = math.sin(math.pi * frac) ** 2
+                sway = math.sin(frac * 2.0 * math.pi * SWAY_WAVES) * SWAY_AMP * window
+            else:
+                sway = 0.0
+            return Pose(rot=p.rot + sway, dy=p.dy, scale=p.scale,
+                        eye=p.eye, bubble=p.bubble, bub=p.bub)
 
         # sleepy
         if idle_for < self.SLEEP_AFTER:

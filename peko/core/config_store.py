@@ -13,7 +13,7 @@
 
 纯 Python、不依赖 Qt，便于单元测试。rel_path 一律用 '/' 分隔（内部转 os.sep）。
 
-现状（2026-10）：仅 effect_state.py 已迁入；appearance / mood / plans_store / weather /
+现状（2026-10）：仅 effect_state.py 已迁入；appearance / mood / weather /
 config_loader 仍各自实现，迁移按需进行，不强求一次性铺开。
 """
 from __future__ import annotations
