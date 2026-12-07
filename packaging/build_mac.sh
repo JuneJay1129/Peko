@@ -22,7 +22,7 @@ fi
 
 echo "正在打包 Peko（macOS .app / 架构: $(uname -m)）..."
 pip install -q -r requirements.txt
-pip install -q pyinstaller Pillow
+pip install -q "pyinstaller==5.13.2" Pillow
 export MACOSX_DEPLOYMENT_TARGET=10.15
 pyinstaller packaging/main.spec
 

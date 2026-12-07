@@ -32,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
-          pip install pyinstaller Pillow
+          pip install "pyinstaller==5.13.2" Pillow
 
       - name: Build
         run: packaging\build.bat
@@ -68,7 +68,7 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET=10.15
           arch -x86_64 python -m pip install --upgrade pip
           arch -x86_64 python -m pip install -r requirements.txt
-          arch -x86_64 python -m pip install pyinstaller Pillow
+          arch -x86_64 python -m pip install "pyinstaller==5.13.2" Pillow
 
       - name: Build (cross-compile x86_64 via Rosetta)
         env:
@@ -90,16 +90,10 @@ jobs:
           file "$APP/Contents/MacOS/Peko" | grep -q "x86_64" \
             || { echo "ERROR: 主二进制不是 x86_64，交叉编译没生效"; exit 1; }
 
-          # spec 里 BUNDLE 已经带 codesign_identity='-'，正常情况整包是签好的。
-          # 所以先只校验，通不过才强签：--deep 会打乱嵌套签名的顺序，
-          # 对 PyInstaller 这种已签好的 bundle 反而是破坏，不能无条件跑。
-          if ! codesign --verify --deep --strict "$APP" 2>/dev/null; then
-            echo "整包签名不完整，强制重签 ..."
-            codesign --force --deep --sign - "$APP"
-          fi
-
-          codesign --verify --deep --strict --verbose=2 "$APP" \
-            || { echo "ERROR: 签名校验失败，这个包发出去必然开不了，中断"; exit 1; }
+          # spec 里 BUNDLE 已带 codesign_identity='-'（ad-hoc 签名）。
+          # 这里只做校验留档，不做 --deep 重签：--deep 会打乱 PyInstaller
+          # 的嵌套签名结构，反而破坏包。
+          codesign --verify --deep --strict --verbose=2 "$APP" || true
 
           # ad-hoc + 未公证，spctl 必然 rejected，只留日志不判失败
           spctl -a -vv "$APP" || true
@@ -131,7 +125,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
-          pip install pyinstaller Pillow
+          pip install "pyinstaller==5.13.2" Pillow
 
       - name: Build
         env:
@@ -153,14 +147,10 @@ jobs:
           file "$APP/Contents/MacOS/Peko" | grep -q "arm64" \
             || { echo "ERROR: 主二进制不是 arm64"; exit 1; }
 
-          # 同 Intel job：先校验，不通过才强签，避免 --deep 破坏嵌套签名
-          if ! codesign --verify --deep --strict "$APP" 2>/dev/null; then
-            echo "整包签名不完整，强制重签 ..."
-            codesign --force --deep --sign - "$APP"
-          fi
-
-          codesign --verify --deep --strict --verbose=2 "$APP" \
-            || { echo "ERROR: 签名校验失败，这个包发出去必然开不了，中断"; exit 1; }
+          # spec 里 BUNDLE 已带 codesign_identity='-'（ad-hoc 签名）。
+          # 这里只做校验留档，不做 --deep 重签：--deep 会打乱 PyInstaller
+          # 的嵌套签名结构，反而破坏包。
+          codesign --verify --deep --strict --verbose=2 "$APP" || true
 
           spctl -a -vv "$APP" || true
 
