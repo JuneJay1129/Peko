@@ -124,10 +124,12 @@ def main():
     # 表现就是「双击没反应」。多设这一个 attribute 无副作用，先留着。
     app.setAttribute(Qt.AA_ShareOpenGLContexts)
     app.setQuitOnLastWindowClosed(False)
+    print("[Peko] QApplication 就绪", flush=True)
     default_id = get_default_pet_id()
     pet_package = get_pet(default_id)
     frame_rate = 10
     pet = DesktopPet(pet_package, frame_rate=frame_rate)
+    print("[Peko] DesktopPet 构造完成", flush=True)
     registry = PetRegistry()
     registry.set_master(pet)
     clone_pets = []  # 分身模式下额外 14 个窗口
@@ -237,6 +239,7 @@ def main():
 
     _load_effect(pet)
     pet.show()
+    print("[Peko] 主窗口已显示", flush=True)
     welcome = pet_package.get("description") or f"我是 {pet_package.get('name', default_id)}，用 L+Enter 和我对话吧！"
     # macOS 上 pynput 需要辅助功能权限，添加提示
     if sys.platform == "darwin":
@@ -252,4 +255,5 @@ def main():
     )
     hotkey_thread.start()
 
+    print("[Peko] 进入事件循环", flush=True)
     sys.exit(app.exec_())
