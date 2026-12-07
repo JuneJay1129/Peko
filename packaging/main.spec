@@ -53,7 +53,6 @@ a = Analysis(
     runtime_hooks=[],
     excludes=_excludes,
     noarchive=False,
-    optimize=0,
 )
 pyz = PYZ(a.pure)
 
