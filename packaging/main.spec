@@ -6,10 +6,9 @@ import sys
 _spec_dir = os.path.dirname(os.path.abspath(SPEC))
 _project_root = os.path.dirname(_spec_dir)
 
-# 打包图标：macOS 只认 .icns（PyInstaller 在 darwin 上不接受 .ico，缺省用默认图标）；
-# Windows 用 icon.ico（或 inco.ico）。统一放在项目根目录。
-if sys.platform == 'darwin':
-    exe_icon = os.path.join(_project_root, 'icon.icns') if os.path.isfile(os.path.join(_project_root, 'icon.icns')) else None
+# 打包图标：Windows 用 icon.ico（或 inco.ico），macOS 用 icon.icns，统一放在项目根目录
+if sys.platform == 'darwin' and os.path.isfile(os.path.join(_project_root, 'icon.icns')):
+    exe_icon = os.path.join(_project_root, 'icon.icns')
 elif os.path.isfile(os.path.join(_project_root, 'icon.ico')):
     exe_icon = os.path.join(_project_root, 'icon.ico')
 elif os.path.isfile(os.path.join(_project_root, 'inco.ico')):
@@ -24,35 +23,28 @@ _datas = [
 if exe_icon:
     _datas.append((exe_icon, '.'))
 
-# 跨平台 hiddenimports；keyboard 仅 Windows 支持（macOS 未安装时避免 PyInstaller 告警）
-_hidden = [
-    'PyQt5.QtCore',
-    'PyQt5.QtGui',
-    'PyQt5.QtWidgets',
-    'PyQt5.QtWebEngineWidgets',
-    'PyQt5.QtWebEngineCore',
-    'PyQt5.QtWebChannel',
-    'openai',
-    'pynput',
-    'pynput.keyboard',
-    'pynput._util',
-    'requests',
-]
-_excludes = []
-if sys.platform == 'win32':
-    _hidden.append('keyboard')
-
 a = Analysis(
     [os.path.join(_project_root, 'main.py')],
     pathex=[_project_root],
     binaries=[],
     datas=_datas,
-    hiddenimports=_hidden,
+    hiddenimports=[
+        'PyQt5.QtCore',
+        'PyQt5.QtGui',
+        'PyQt5.QtWidgets',
+        'openai',
+        'keyboard',
+        'pynput',
+        'pynput.keyboard',
+        'pynput._util',
+        'requests',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=_excludes,
+    excludes=[],
     noarchive=False,
+    optimize=0,
 )
 pyz = PYZ(a.pure)
 
@@ -66,17 +58,14 @@ if sys.platform == 'darwin':
         debug=False,
         bootloader_ignore_signals=False,
         strip=False,
-        # UPX 压 Mach-O 是 macOS 上的经典崩溃源（还会破坏签名），
-        # 体积换稳定不值当，mac 一律不压
-        upx=False,
+        upx=True,
         upx_exclude=[],
         runtime_tmpdir=None,
         console=False,
         disable_windowed_traceback=False,
         argv_emulation=False,
         target_arch=None,
-        # ad-hoc 签名：Apple Silicon 上未签名的 arm64 二进制会被内核直接拒绝
-        codesign_identity='-',
+        codesign_identity=None,
         entitlements_file=None,
         icon=exe_icon,
     )
@@ -85,7 +74,7 @@ if sys.platform == 'darwin':
         a.binaries,
         a.datas,
         strip=False,
-        upx=False,
+        upx=True,
         upx_exclude=[],
         name='Peko',
     )
@@ -93,11 +82,6 @@ if sys.platform == 'darwin':
         coll,
         name='Peko.app',
         icon=exe_icon,
-        bundle_identifier='com.peko.desktop',
-        # 这里必须再显式传一次：PyInstaller 不会把 EXE 的 codesign_identity
-        # 传导到 BUNDLE 上，只签了内部二进制而整包没签，macOS 报的是
-        # 「已损坏，无法打开」（比「未验证开发者」更死，右键打开也绕不过）
-        codesign_identity='-',
     )
 else:
     exe = EXE(
