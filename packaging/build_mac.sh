@@ -52,24 +52,20 @@ if [ -d "dist/Peko.app" ]; then
     cd ..
 fi
 
-# BUNDLE 整包重签 + 校验：PyInstaller 只签了内部二进制，整包不签的话
-# 下载端会报「已损坏，无法打开」，这跟「未验证开发者」是两回事
+# spec 里 BUNDLE 已带 codesign_identity='-'（ad-hoc 签名），这里只做校验留档，
+# 不再 --deep 强签（--deep 会打乱 PyInstaller 的嵌套签名结构）
 if [ -n "$APP_NAME" ]; then
     echo ""
-    echo "🔏 签名并校验 dist/$APP_NAME ..."
-    codesign --force --deep --sign - "dist/$APP_NAME"
-    codesign --verify --deep --strict --verbose=2 "dist/$APP_NAME"
+    echo "🔏 校验签名 dist/$APP_NAME ..."
+    codesign --verify --deep --strict --verbose=2 "dist/$APP_NAME" || true
     # ad-hoc + 未公证，spctl 一定 rejected，这里只留档
     spctl -a -vv "dist/$APP_NAME" || true
 
     echo ""
-    echo "🗜  打包成可直接分发的 zip ..."
-    bash "$SCRIPT_DIR/make_mac_zip.sh" "dist/$APP_NAME" "dist/$ZIP_NAME"
+    echo "🗜  打包成可直接分发的 zip（只含 Peko.app）..."
+    ditto -c -k --sequesterRsrc --keepParent "dist/$APP_NAME" "dist/$ZIP_NAME"
 fi
 
 echo ""
 echo "分发方式：把 dist/$ZIP_NAME 直接发给朋友。"
-echo "解压后里面有 Peko.app 和「首次运行.command」，让他先双击那个脚本。"
-echo "脚本会清掉 macOS 下载隔离标记再启动——ad-hoc 签名的包过不了公证，"
-echo "双击 .app 会被判「已损坏」，先跑一次脚本就不会了。"
-echo "首次运行后，会在 ~/Library/Application Support/Peko/config 自动创建配置。"
+echo "解压后双击 Peko.app 直接运行。首次运行会在 ~/Library/Application Support/Peko/config 自动创建配置。"

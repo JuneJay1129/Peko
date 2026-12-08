@@ -98,8 +98,8 @@ jobs:
           # ad-hoc + 未公证，spctl 必然 rejected，只留日志不判失败
           spctl -a -vv "$APP" || true
 
-          # 打 zip 时顺带塞入「首次运行.command」和说明，朋友双击脚本即可启动
-          bash packaging/make_mac_zip.sh "$APP" "dist/Peko-macOS-Intel.zip"
+          # 裸打 zip：只含 Peko.app，朋友解压后双击 app 直接运行（不加引导脚本）
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/Peko-macOS-Intel.zip"
         working-directory: ${{ github.workspace }}
 
       - name: Upload macOS Intel artifact
@@ -154,7 +154,7 @@ jobs:
 
           spctl -a -vv "$APP" || true
 
-          bash packaging/make_mac_zip.sh "$APP" "dist/Peko-macOS-AppleSilicon.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/Peko-macOS-AppleSilicon.zip"
         working-directory: ${{ github.workspace }}
 
       - name: Upload macOS Apple Silicon artifact

@@ -59,8 +59,7 @@ fi
 echo "✅ Intel 打包完成"
 
 # --- 第 3 步：确认分发 zip ---
-# zip 由 build_mac.sh 收尾时生成（已重签 + 内含「首次运行.command」和说明），
-# 这里不要再自己 ditto 一遍，否则会把带引导文件的那份覆盖掉
+# zip 由 build_mac.sh 收尾时生成（只含 Peko.app）
 echo ""
 echo "🔍 检查分发 zip..."
 for f in "$OUTPUT_DIR/Peko-macOS-AppleSilicon.zip" "$OUTPUT_DIR/Peko-macOS-Intel.zip"; do
