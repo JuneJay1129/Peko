@@ -2048,17 +2048,19 @@ def _pynput_key_id(key) -> str:
 def _mac_keyboard_trusted() -> bool:
     """macOS 上全局键盘监听是否已被系统放行。
 
-    pynput 在 mac 上靠 CGEventTap 收键。没有「输入监控」授权时 tap 建不
-    起来，但它照样 start() 成功、一个事件都不给——画面开着、爪子不动，
-    用户只会觉得「开了没用」。这里先问系统一次（辅助功能授权），问不到
-    （比如没打包 HIServices）就当已授权，交给 pynput 自己兜。
+    pynput 在 mac 上靠 CGEventTap 收键，需要的是「输入监控」授权；没有授权时
+    tap 建不起来，但它照样 start() 成功、一个事件都不给——画面开着、爪子不动，
+    用户只会觉得「开了没用」。这里用 CGPreflightListenEventAccess() 直接问系统
+    是否有「监听事件」权限。注意别用 AXIsProcessTrusted()——它查的是「辅助功能」
+    授权，跟监听键盘是两码事，用错了会导致勾了输入监控仍被判「拿不到」。
+    问不到（比如没打包 Quartz）就当已授权，交给 pynput 自己兜。
     """
     if sys.platform != "darwin":
         return True
     try:
-        import HIServices  # pyobjc-framework-HIServices，装 pynput 时会一起带上
+        import Quartz  # pyobjc-framework-Quartz，装 pynput 时会一起带上
 
-        return bool(HIServices.AXIsProcessTrusted())
+        return bool(Quartz.CGPreflightListenEventAccess())
     except Exception:
         return True
 

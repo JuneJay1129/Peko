@@ -1,4 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
+# ══════════════════════════════════════════════════════════════════
+# ⚠️⚠️⚠️ 严禁修改本 spec 的打包逻辑 ⚠️⚠️⚠️
+# 已实测可正常运行。保持 optimize=0（配套 PyInstaller 6.x）、极简 hiddenimports、
+# BUNDLE 不带 bundle_identifier。不要手动硬塞 pyobjc/框架，交给 PyInstaller 自动收集。
+# ══════════════════════════════════════════════════════════════════
 import os
 import sys
 
