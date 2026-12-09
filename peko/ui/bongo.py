@@ -2059,9 +2059,15 @@ def _mac_keyboard_trusted() -> bool:
         return True
     try:
         import Quartz  # pyobjc-framework-Quartz，装 pynput 时会一起带上
-
-        return bool(Quartz.CGPreflightListenEventAccess())
-    except Exception:
+    except Exception as exc:
+        print(f"[Peko] import Quartz 失败: {exc!r}（pyobjc 可能没打进包）")
+        return True
+    try:
+        ok = bool(Quartz.CGPreflightListenEventAccess())
+        print(f"[Peko] 输入监控授权 CGPreflightListenEventAccess() = {ok}")
+        return ok
+    except Exception as exc:
+        print(f"[Peko] CGPreflightListenEventAccess 异常: {exc!r}")
         return True
 
 
@@ -2083,10 +2089,12 @@ def _start_key_listener(ctrl: BongoController) -> str:
 
     try:
         from pynput import keyboard as pynput_keyboard
+        print("[Peko] import pynput.keyboard OK")
 
         # macOS：没授权就别起监听。tap 建不起来时 pynput 不抛异常、也不
         # 给事件，静默失败最难排查，不如在这里直接判定「拿不到」。
         if not _mac_keyboard_trusted():
+            print("[Peko] _mac_keyboard_trusted() = False，判定拿不到全局键盘")
             return ""
 
         def handler(pressed: bool):
@@ -2104,9 +2112,10 @@ def _start_key_listener(ctrl: BongoController) -> str:
         # 不然监听线程一直活着，托盘关掉了爪子还在按）
         ctrl._key_handle = listener
         ctrl._key_backend = "pynput"
+        print("[Peko] pynput 键盘监听已启动，后端=pynput")
         return "pynput"
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[Peko] _start_key_listener 异常: {exc!r}")
 
     if sys.platform == "win32":
         import keyboard as kb
