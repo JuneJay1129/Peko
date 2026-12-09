@@ -2,8 +2,9 @@
 # ══════════════════════════════════════════════════════════════════
 # ⚠️⚠️⚠️ 严禁修改本 spec 的打包逻辑 ⚠️⚠️⚠️
 # 本配方（PyInstaller 6.x + optimize=0 + ditto 裸打 + BUNDLE 无 bundle_identifier）
-# 已实测 app 可打开；darwin 分支的 pynput/pyobjc hiddenimports + upx=False +
-# codesign_identity='-' 是键盘监听必需（436070c 验证过），缺一不可，勿删。
+# 已实测 app 可打开。键盘监听只允许补 pynput.*._darwin 子模块，让 PyInstaller
+# 自动收集其 pyobjc 依赖；严禁手动塞 objc/Quartz/AppKit/Foundation 等 framework，
+# 否则 app 启动即崩（31c1ba1、854504d 两次教训）。
 # ══════════════════════════════════════════════════════════════════
 import os
 import sys
@@ -34,34 +35,22 @@ _hidden = [
     'PyQt5.QtGui',
     'PyQt5.QtWidgets',
     'openai',
+    'keyboard',
     'pynput',
     'pynput.keyboard',
     'pynput._util',
     'requests',
 ]
-_excludes = []
-if sys.platform == 'win32':
-    _hidden.append('keyboard')
-else:
-    # keyboard 库只有 Windows 实现，代码里的 import 也都包在 sys.platform == "win32"
-    # 里；PyInstaller 只看静态 import，在 mac 构建机上会一路告警，这里显式排除。
-    _excludes.append('keyboard')
 
+# 只补 pynput 的 macOS 后端子模块本身。它们底层 import Quartz/AppKit/Foundation
+# 等 pyobjc framework，交给 PyInstaller 官方的 pyobjc hook 按 import 链自动收集。
+# 注意：千万不要在这里手动塞 objc/Quartz/AppKit/Foundation/... 这些 framework 本
+# 身，手动硬塞会绕过 pyobjc hook、打乱依赖图，导致 app 起不来（31c1ba1 教训）。
 if sys.platform == 'darwin':
-    # pynput 在 mac 上靠 CGEventTap 收键，真正干活的是 _darwin 子模块，底下依赖
-    # pyobjc 的 framework 包。PyInstaller 的 hook 只兜住一部分，漏一个的后果就是
-    # 「键盘模式开不了」。这里显式补齐（436070c 已验证过的配方）。
     _hidden += [
         'pynput.keyboard._darwin',
         'pynput.mouse._darwin',
         'pynput._util.darwin',
-        'objc',
-        'HIServices',
-        'Quartz',
-        'AppKit',
-        'Foundation',
-        'CoreFoundation',
-        'Carbon',
     ]
 
 a = Analysis(
@@ -73,7 +62,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=_excludes,
+    excludes=[],
     noarchive=False,
     optimize=0,
 )
@@ -89,16 +78,14 @@ if sys.platform == 'darwin':
         debug=False,
         bootloader_ignore_signals=False,
         strip=False,
-        # UPX 压 Mach-O 是 macOS 上的经典崩溃源（还会破坏签名），mac 一律不压
-        upx=False,
+        upx=True,
         upx_exclude=[],
         runtime_tmpdir=None,
         console=False,
         disable_windowed_traceback=False,
         argv_emulation=False,
         target_arch=None,
-        # ad-hoc 签名：Apple Silicon 上未签名的 arm64 会被内核直接拒绝
-        codesign_identity='-',
+        codesign_identity=None,
         entitlements_file=None,
         icon=exe_icon,
     )
@@ -107,7 +94,7 @@ if sys.platform == 'darwin':
         a.binaries,
         a.datas,
         strip=False,
-        upx=False,
+        upx=True,
         upx_exclude=[],
         name='Peko',
     )
