@@ -11,15 +11,20 @@ from PyQt5.QtGui import QIcon, QCursor
 
 from ..core.pet_manager import RESOURCE_DIR, get_app_exe_icon_path
 
-def _bongo_unavailable_hint() -> str:
+def _bongo_unavailable_hint(diag: str = "") -> str:
     """敲键盘模式开不了时的提示。mac 上要把授权路径说清楚，不然用户
-    只会看到「开了画面、爪子不动」，根本不知道该去哪里点允许。"""
+    只会看到「开了画面、爪子不动」，根本不知道该去哪里点允许。
+    diag 是失败的具体断点，带上它方便一眼定位（同时也会写进 Peko_debug.log）。"""
     if sys.platform == "darwin":
-        return (
+        text = (
             "拿不到全局键盘监听：去「系统设置 › 隐私与安全 › 输入监控」给 Peko"
             "打勾，必要时把「辅助功能」也打开，然后重开程序。"
         )
-    return "这机器拿不到全局键盘监听（缺 pynput / 辅助功能权限），敲键盘模式开不了。"
+    else:
+        text = "这机器拿不到全局键盘监听（缺 pynput / 辅助功能权限），敲键盘模式开不了。"
+    if diag:
+        text += f"\n\n诊断：{diag}"
+    return text
 
 
 def _menu_style() -> str:
@@ -580,7 +585,7 @@ class TrayIcon:
             # 拿不到全局键盘就退回关闭：光有画面、爪子不动，比直接不开更迷惑
             host.stop()
             self._bongo_mode_action.setChecked(False)
-            self._warn(_bongo_unavailable_hint())
+            self._warn(_bongo_unavailable_hint(getattr(host, "_key_diag", "")))
 
     def _leave_bongo_mode(self):
         """切到别的模式前先关掉敲键盘模式。

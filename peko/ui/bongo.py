@@ -1693,15 +1693,19 @@ class BongoKeyboardMode(QObject):
         就是「一打开键盘模式就闪退」，连报错都来不及看。这里兜住一切，
         失败就把已经做了一半的现场回滚干净，让托盘把开关弹回去。
         """
+        result = ""
         try:
-            return self._start()
+            result = self._start()
         except Exception as exc:
             print(f"[Peko] 键盘模式启动失败: {exc!r}")
             try:
                 self.stop()
             except Exception:
                 pass
-            return ""
+        if not result:
+            # 记录失败原因，托盘弹窗会把它带上，省得用户还得翻日志
+            self._key_diag = _LAST_KEY_DIAG
+        return result
 
     def _start(self) -> str:
         if not self._backend:
@@ -2045,6 +2049,10 @@ def _pynput_key_id(key) -> str:
     return f"k{name}" if name else str(key)
 
 
+# 最近一次启动键盘监听的失败原因，供托盘把「拿不到」的提示写得更具体
+_LAST_KEY_DIAG = ""
+
+
 def _mac_keyboard_trusted() -> bool:
     """macOS 上全局键盘监听是否已被系统放行。
 
@@ -2077,6 +2085,8 @@ def _start_key_listener(ctrl: BongoController) -> str:
     pynput 是首选（跨平台），没装或没权限时退回 keyboard 库——和 main.py
     里 L+Enter 的降级顺序保持一致，别让没装 pynput 的机器直接看不到效果。
     """
+    global _LAST_KEY_DIAG
+    _LAST_KEY_DIAG = ""
     from PyQt5.QtCore import Q_ARG, QMetaObject
 
     def dispatch(key_id: str, pressed: bool, hint: Optional[str], cap: Optional[str]) -> None:
@@ -2094,6 +2104,7 @@ def _start_key_listener(ctrl: BongoController) -> str:
         # macOS：没授权就别起监听。tap 建不起来时 pynput 不抛异常、也不
         # 给事件，静默失败最难排查，不如在这里直接判定「拿不到」。
         if not _mac_keyboard_trusted():
+            _LAST_KEY_DIAG = "CGPreflightListenEventAccess() 返回 False（系统未授予输入监控）"
             print("[Peko] _mac_keyboard_trusted() = False，判定拿不到全局键盘")
             return ""
 
@@ -2115,6 +2126,7 @@ def _start_key_listener(ctrl: BongoController) -> str:
         print("[Peko] pynput 键盘监听已启动，后端=pynput")
         return "pynput"
     except Exception as exc:
+        _LAST_KEY_DIAG = f"{type(exc).__name__}: {exc}"
         print(f"[Peko] _start_key_listener 异常: {exc!r}")
 
     if sys.platform == "win32":
@@ -2134,6 +2146,8 @@ def _start_key_listener(ctrl: BongoController) -> str:
         ctrl._key_backend = "keyboard"
         return "keyboard"
 
+    if not _LAST_KEY_DIAG:
+        _LAST_KEY_DIAG = "pynput 后端不可用（未知原因）"
     return ""
 
 
